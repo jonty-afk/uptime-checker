@@ -1,0 +1,97 @@
+#!/usr/bin/env node
+import { readFileSync, existsSync } from 'node:fs';
+import { parseArgs } from 'node:util';
+import { parseUrlList, normaliseUrl } from '../src/urls.js';
+import { checkAll } from '../src/check.js';
+import { formatTable, summarise } from '../src/table.js';
+import { appendLog } from '../src/csv.js';
+
+const HELP = `Usage: uptime-check [options] [url ...]
+
+Checks each address and prints a status table.
+With no addresses and no --file, it reads urls.txt in the current folder.
+
+Options:
+  -f, --file <path>       Read addresses from a file (one per line, # for comments)
+  -t, --timeout <ms>      Give up on an address after this long (default 5000)
+  -s, --slow <ms>         Mark as SLOW when slower than this (default 2000)
+  -c, --concurrency <n>   How many addresses to check at once (default 5)
+  -l, --log <path>        Append results to a CSV file
+      --json              Print results as JSON instead of a table
+  -h, --help              Show this help
+
+Exit code: 0 when everything is up (or slow), 1 when anything is down,
+2 for a usage problem.`;
+
+function fail(message) {
+  console.error(`Error: ${message}\n`);
+  console.error(HELP);
+  process.exit(2);
+}
+
+function positiveInt(value, name) {
+  const n = Number(value);
+  if (!Number.isInteger(n) || n <= 0) fail(`${name} must be a whole number above 0 (got "${value}")`);
+  return n;
+}
+
+let parsed;
+try {
+  parsed = parseArgs({
+    allowPositionals: true,
+    options: {
+      file: { type: 'string', short: 'f' },
+      timeout: { type: 'string', short: 't', default: '5000' },
+      slow: { type: 'string', short: 's', default: '2000' },
+      concurrency: { type: 'string', short: 'c', default: '5' },
+      log: { type: 'string', short: 'l' },
+      json: { type: 'boolean', default: false },
+      help: { type: 'boolean', short: 'h', default: false },
+    },
+  });
+} catch (err) {
+  fail(err.message);
+}
+
+const { values, positionals } = parsed;
+if (values.help) {
+  console.log(HELP);
+  process.exit(0);
+}
+
+const timeoutMs = positiveInt(values.timeout, '--timeout');
+const slowMs = positiveInt(values.slow, '--slow');
+const concurrency = positiveInt(values.concurrency, '--concurrency');
+
+let inputs = [...positionals];
+const listFile = values.file ?? (positionals.length === 0 && existsSync('urls.txt') ? 'urls.txt' : null);
+if (listFile) {
+  try {
+    inputs.push(...parseUrlList(readFileSync(listFile, 'utf8')));
+  } catch (err) {
+    fail(`could not read ${listFile} (${err.code || err.message})`);
+  }
+}
+if (inputs.length === 0) fail('no addresses given. Pass them as arguments, use --file, or create urls.txt.');
+
+const urls = inputs.map(normaliseUrl);
+const checkedAt = new Date();
+const results = await checkAll(urls, { timeoutMs, slowMs, concurrency });
+
+if (values.json) {
+  console.log(JSON.stringify({ checkedAt: checkedAt.toISOString(), results }, null, 2));
+} else {
+  const colour = Boolean(process.stdout.isTTY) && !process.env.NO_COLOR;
+  console.log(formatTable(results, { colour }));
+  console.log(`\n${summarise(results)} at ${checkedAt.toLocaleString()}`);
+}
+
+if (values.log) {
+  try {
+    appendLog(values.log, results, checkedAt.toISOString());
+  } catch (err) {
+    console.error(`Warning: could not write log file ${values.log} (${err.code || err.message})`);
+  }
+}
+
+process.exitCode = results.some((r) => r.state === 'DOWN') ? 1 : 0;

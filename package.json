@@ -1,0 +1,17 @@
+{
+  "name": "uptime-checker",
+  "version": "1.0.0",
+  "description": "Checks a list of websites and prints a status table with response codes and times.",
+  "type": "module",
+  "bin": {
+    "uptime-check": "bin/uptime-check.js"
+  },
+  "scripts": {
+    "start": "node bin/uptime-check.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT"
+}

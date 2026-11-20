@@ -1,0 +1,5 @@
+# One address per line. Lines starting with # are ignored.
+# If you leave off http:// or https://, https:// is assumed.
+https://example.com
+https://www.iana.org
+github.com
