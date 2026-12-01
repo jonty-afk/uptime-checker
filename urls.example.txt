@@ -3,3 +3,5 @@
 https://example.com
 https://www.iana.org
 github.com
+# To also check the page shows some text, add it after " | ":
+# https://example.com | Example Domain

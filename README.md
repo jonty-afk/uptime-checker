@@ -25,6 +25,46 @@ node bin/uptime-check.js
 
 With no addresses on the command line, it reads `urls.txt` in the current folder. You can also point it at any file with `--file`.
 
+## Checking for text on the page
+
+A site can answer with 200 and still be broken, for example when it shows a maintenance page or an error message instead of the normal screen. To catch that, give some text the working page always shows. If the text is missing, the address is marked DOWN.
+
+For one or more addresses on the command line:
+
+```bash
+node bin/uptime-check.js --expect "Example Domain" https://example.com
+```
+
+In a list file, put the text after the address with ` | ` (a space on each side of the bar):
+
+```
+https://example.com | Example Domain
+https://www.iana.org
+```
+
+Example output from a run where the second line looks for text that is not on the page:
+
+```
+STATUS  CODE  TIME   URL                   NOTE
+------  ----  -----  --------------------  -----------------------
+UP      200   97 ms  https://example.com
+DOWN    200   70 ms  https://example.com   Expected text not found
+UP      200   87 ms  https://www.iana.org
+
+2 up, 0 slow, 1 down (3 checked) at 12/1/2026, 7:10:28 PM
+```
+
+How the text check works:
+
+- Upper and lower case are ignored.
+- Text given in the file wins over `--expect`. Lines without their own text use `--expect` if it was given.
+- The check only runs when the page answered normally. A page that is already DOWN because of its status code keeps that reason.
+- Only the first 2 MB of a page is searched. If the text is not in that part, the note says so.
+- The timeout covers reading the page as well. If the server sends its headers and then stops, the result is DOWN with the status code and the note "Timed out ... while reading the page".
+- TIME is still the time until the server answered, not the time to download the whole page.
+- The text is matched against the raw HTML the server sends, so text that a page only adds later with JavaScript will not be found.
+- With `--json`, results that had a text check include an `expected` field with the text that was looked for.
+
 ## Example output
 
 ```
@@ -56,6 +96,7 @@ DOWN    -     5004 ms  https://down.example.invalid    Timed out after 5000 ms
 | `-t, --timeout <ms>` | Give up on an address after this many milliseconds. | 5000 |
 | `-s, --slow <ms>` | Mark a site SLOW when it takes longer than this. | 2000 |
 | `-c, --concurrency <n>` | How many addresses to check at once. | 5 |
+| `-e, --expect <text>` | Mark an address DOWN unless the page contains this text. | off |
 | `-l, --log <path>` | Append results to a CSV file (header is written once). | off |
 | `--json` | Print JSON instead of the table. | off |
 | `-h, --help` | Show help. | |
@@ -76,7 +117,7 @@ Each run adds one row per address with the time, address, status, HTTP code, res
 npm test
 ```
 
-The tests use Node's built-in test runner and start a small local web server, so they do not need an internet connection. They cover normal, error, redirect, sign-in, slow and timed-out responses, a closed port, bad addresses, table alignment with long addresses, CSV escaping and the CLI exit codes.
+The tests use Node's built-in test runner and start a small local web server, so they do not need an internet connection. They cover normal, error, redirect, sign-in, slow and timed-out responses, a closed port, bad addresses, the text check (found, missing, case, text split across two pieces of a response, the 2 MB limit and a page that stops sending), table alignment with long addresses, CSV escaping and the CLI exit codes.
 
 ## Project layout
 
@@ -85,13 +126,13 @@ bin/uptime-check.js   command-line entry point and options
 src/check.js          the check itself and how results are classified
 src/table.js          table and summary formatting
 src/csv.js            CSV log writing
-src/urls.js           reading address lists
+src/urls.js           reading address lists and per-line expected text
 test/                 tests
 ```
 
 ## Limits
 
-- It only checks that a page answers. It does not check the page content or log in.
+- It can check that a page contains some text, but it does not log in or run the page's JavaScript.
 - It runs once and exits. To check on a schedule, run it from cron, launchd or Windows Task Scheduler.
 
 ## Licence

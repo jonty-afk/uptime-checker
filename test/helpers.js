@@ -27,6 +27,25 @@ export async function startServer() {
       case '/slow':
         setTimeout(() => res.end('late'), 1500);
         break;
+      case '/page':
+        res.setHeader('content-type', 'text/html');
+        res.end('<html><body><h1>Staff Portal</h1><p>Welcome back</p></body></html>');
+        break;
+      case '/split':
+        // The word "Portal" arrives in two separate pieces.
+        res.write('<h1>Staff Por');
+        setTimeout(() => res.end('tal</h1>'), 20);
+        break;
+      case '/huge':
+        // 3 MB of filler, with the word at the very end.
+        res.write('x'.repeat(3 * 1024 * 1024));
+        res.end('needle');
+        break;
+      case '/stall':
+        // Headers and the start of the page are sent, then nothing more.
+        res.writeHead(200, { 'content-type': 'text/html' });
+        res.write('<h1>Loading');
+        break;
       case '/slowish':
         setTimeout(() => res.end('a bit late'), 150);
         break;

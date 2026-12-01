@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { readFileSync, existsSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { parseUrlList, normaliseUrl } from '../src/urls.js';
+import { parseUrlList, normaliseUrl, splitEntry } from '../src/urls.js';
 import { checkAll } from '../src/check.js';
 import { formatTable, summarise } from '../src/table.js';
 import { appendLog } from '../src/csv.js';
@@ -16,6 +16,9 @@ Options:
   -t, --timeout <ms>      Give up on an address after this long (default 5000)
   -s, --slow <ms>         Mark as SLOW when slower than this (default 2000)
   -c, --concurrency <n>   How many addresses to check at once (default 5)
+  -e, --expect <text>     Mark as DOWN unless the page contains this text
+                          (case ignored). In a list file, add it per line
+                          as: example.com | Example Domain
   -l, --log <path>        Append results to a CSV file
       --json              Print results as JSON instead of a table
   -h, --help              Show this help
@@ -44,6 +47,7 @@ try {
       timeout: { type: 'string', short: 't', default: '5000' },
       slow: { type: 'string', short: 's', default: '2000' },
       concurrency: { type: 'string', short: 'c', default: '5' },
+      expect: { type: 'string', short: 'e' },
       log: { type: 'string', short: 'l' },
       json: { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
@@ -63,6 +67,8 @@ const timeoutMs = positiveInt(values.timeout, '--timeout');
 const slowMs = positiveInt(values.slow, '--slow');
 const concurrency = positiveInt(values.concurrency, '--concurrency');
 
+if (values.expect !== undefined && values.expect.trim() === '') fail('--expect needs some text to look for');
+
 let inputs = [...positionals];
 const listFile = values.file ?? (positionals.length === 0 && existsSync('urls.txt') ? 'urls.txt' : null);
 if (listFile) {
@@ -74,7 +80,10 @@ if (listFile) {
 }
 if (inputs.length === 0) fail('no addresses given. Pass them as arguments, use --file, or create urls.txt.');
 
-const urls = inputs.map(normaliseUrl);
+const urls = inputs.map((line) => {
+  const { url, expect } = splitEntry(line);
+  return { url: normaliseUrl(url), expect: expect || values.expect || '' };
+});
 const checkedAt = new Date();
 const results = await checkAll(urls, { timeoutMs, slowMs, concurrency });
 

@@ -13,3 +13,12 @@ export function normaliseUrl(input) {
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) return value;
   return `https://${value}`;
 }
+
+// Splits a list line like "example.com | Example Domain" into the address
+// and the text the page should contain. The " | " needs a space on each
+// side, so a | inside an address is left alone.
+export function splitEntry(line) {
+  const match = String(line).match(/^(\S+)\s+\|\s+(.*)$/);
+  if (!match) return { url: String(line).trim(), expect: '' };
+  return { url: match[1], expect: match[2].trim() };
+}

@@ -46,8 +46,43 @@ export function classify(statusCode, ms, slowMs) {
 }
 
 // Checks one address. Never throws: problems come back as a DOWN result.
+// Largest amount of a page that is read when looking for expected text.
+export const MAX_BODY_BYTES = 2 * 1024 * 1024;
+
+// Reads the response body (up to maxBytes) and reports whether it contains
+// the expected text, ignoring upper and lower case. Stops as soon as the
+// text is found. Decoding is streamed so a match split across chunks is
+// still found.
+export async function bodyContains(body, expected, maxBytes = MAX_BODY_BYTES) {
+  const needle = expected.toLowerCase();
+  const decoder = new TextDecoder();
+  const reader = body.getReader();
+  let text = '';
+  let bytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        text += decoder.decode();
+        return { found: text.toLowerCase().includes(needle), truncated: false };
+      }
+      const remaining = maxBytes - bytes;
+      const chunk = value.byteLength > remaining ? value.subarray(0, remaining) : value;
+      bytes += chunk.byteLength;
+      text += decoder.decode(chunk, { stream: true });
+      if (text.toLowerCase().includes(needle)) return { found: true, truncated: false };
+      if (bytes >= maxBytes) return { found: false, truncated: true };
+      // Only the tail can still be part of a match that continues in the next chunk.
+      if (text.length > needle.length * 4 + 65536) text = text.slice(-needle.length * 2);
+    }
+  } finally {
+    reader.cancel().catch(() => {});
+  }
+}
+
 export async function checkUrl(url, options = {}) {
   const { timeoutMs = 5000, slowMs = 2000, fetchImpl = globalThis.fetch } = options;
+  const expectText = options.expectText ? String(options.expectText) : '';
   const base = { url, state: 'DOWN', statusCode: null, ms: null, note: '' };
 
   let parsed;
@@ -67,6 +102,8 @@ export async function checkUrl(url, options = {}) {
     controller.abort();
   }, timeoutMs);
   const started = performance.now();
+  let statusCode = null;
+  let ms = null;
 
   try {
     const res = await fetchImpl(parsed.href, {
@@ -75,15 +112,29 @@ export async function checkUrl(url, options = {}) {
       signal: controller.signal,
       headers: { 'user-agent': 'uptime-checker (+https://github.com/jonty-afk/uptime-checker)' },
     });
-    const ms = Math.round(performance.now() - started);
-    // Only the status matters, so drop the body to free the connection.
-    if (res.body && typeof res.body.cancel === 'function') {
+    ms = Math.round(performance.now() - started);
+    statusCode = res.status;
+    let { state, note } = classify(res.status, ms, slowMs);
+    const notes = [];
+    if (expectText && state !== 'DOWN') {
+      // The page answered, so look for the text. The timeout still applies.
+      const result = res.body
+        ? await bodyContains(res.body, expectText)
+        : { found: false, truncated: false };
+      if (!result.found) {
+        state = 'DOWN';
+        notes.push(
+          result.truncated
+            ? `Expected text not found in first ${MAX_BODY_BYTES / 1024 / 1024} MB`
+            : 'Expected text not found',
+        );
+      }
+    } else if (res.body && typeof res.body.cancel === 'function') {
+      // Only the status matters, so drop the body to free the connection.
       await res.body.cancel().catch(() => {});
     }
-    const { state, note } = classify(res.status, ms, slowMs);
-    const notes = [];
     if (note) notes.push(note);
-    if (state === 'DOWN' && res.statusText) notes.push(res.statusText);
+    if (res.status >= 400 && state === 'DOWN' && res.statusText) notes.push(res.statusText);
     if (res.redirected && res.url) {
       try {
         const finalHost = new URL(res.url).host;
@@ -95,14 +146,22 @@ export async function checkUrl(url, options = {}) {
     }
     return { url, state, statusCode: res.status, ms, note: notes.join('; ') };
   } catch (err) {
-    const ms = Math.round(performance.now() - started);
-    return { ...base, ms, note: describeError(err, timeoutMs, timedOut) };
+    // If the headers arrived but reading the page failed, keep the status code.
+    const elapsed = Math.round(performance.now() - started);
+    const reason = describeError(err, timeoutMs, timedOut);
+    return {
+      ...base,
+      statusCode,
+      ms: ms ?? elapsed,
+      note: statusCode == null ? reason : `${reason} while reading the page`,
+    };
   } finally {
     clearTimeout(timer);
   }
 }
 
 // Checks many addresses, a few at a time, and keeps the original order.
+// Each item is either an address or { url, expect } to also look for text.
 export async function checkAll(urls, options = {}) {
   const concurrency = Math.max(1, options.concurrency ?? 5);
   const results = new Array(urls.length);
@@ -110,7 +169,14 @@ export async function checkAll(urls, options = {}) {
   async function worker() {
     while (next < urls.length) {
       const i = next++;
-      results[i] = await checkUrl(urls[i], options);
+      const item = urls[i];
+      if (typeof item === 'string') {
+        results[i] = await checkUrl(item, options);
+      } else {
+        const expectText = item.expect || options.expectText;
+        const result = await checkUrl(item.url, { ...options, expectText });
+        results[i] = expectText ? { ...result, expected: expectText } : result;
+      }
     }
   }
   await Promise.all(Array.from({ length: Math.min(concurrency, urls.length) }, worker));

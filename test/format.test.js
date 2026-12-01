@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { formatTable, summarise, truncate } from '../src/table.js';
-import { parseUrlList, normaliseUrl } from '../src/urls.js';
+import { parseUrlList, normaliseUrl, splitEntry } from '../src/urls.js';
 import { csvField, toCsvRows, CSV_HEADER } from '../src/csv.js';
 
 const results = [
@@ -64,4 +64,10 @@ test('csv rows follow the header order', () => {
   assert.equal(CSV_HEADER.split(',').length, 6);
   const [row] = toCsvRows([results[0]], '2026-01-01T00:00:00.000Z');
   assert.equal(row, '2026-01-01T00:00:00.000Z,https://example.com,UP,200,120,');
+});
+
+test('splitEntry separates an address from its expected text', () => {
+  assert.deepEqual(splitEntry('example.com | Example Domain'), { url: 'example.com', expect: 'Example Domain' });
+  assert.deepEqual(splitEntry('https://example.com'), { url: 'https://example.com', expect: '' });
+  assert.deepEqual(splitEntry('https://example.com/a|b'), { url: 'https://example.com/a|b', expect: '' });
 });

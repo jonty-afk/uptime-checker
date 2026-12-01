@@ -69,3 +69,28 @@ test('rejects a bad timeout value', async () => {
   assert.equal(code, 2);
   assert.match(stderr, /--timeout must be a whole number/);
 });
+
+test('--expect marks a page DOWN when the text is missing', async () => {
+  const ok = await run(['--expect', 'welcome BACK', `${server.base}/page`]);
+  assert.equal(ok.code, 0);
+  const missing = await run(['-e', 'Out of service', `${server.base}/page`]);
+  assert.equal(missing.code, 1);
+  assert.match(missing.stdout, /DOWN\s+200.*Expected text not found/);
+});
+
+test('a list file can give each address its own expected text', async () => {
+  const list = join(dir, 'expect.txt');
+  writeFileSync(list, `${server.base}/page | Staff Portal\n${server.base}/page | Closed for maintenance\n${server.base}/ok\n`);
+  const { code, stdout } = await run(['--json', '--file', list]);
+  assert.equal(code, 1);
+  const data = JSON.parse(stdout);
+  assert.deepEqual(data.results.map((r) => r.state), ['UP', 'DOWN', 'UP']);
+  assert.equal(data.results[1].expected, 'Closed for maintenance');
+  assert.equal(data.results[2].expected, undefined);
+});
+
+test('rejects an empty --expect', async () => {
+  const { code, stderr } = await run(['--expect', ' ', 'example.com']);
+  assert.equal(code, 2);
+  assert.match(stderr, /--expect needs some text/);
+});
