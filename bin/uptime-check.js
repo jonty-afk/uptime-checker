@@ -5,6 +5,7 @@ import { parseUrlList, normaliseUrl, splitEntry } from '../src/urls.js';
 import { checkAll } from '../src/check.js';
 import { formatTable, summarise } from '../src/table.js';
 import { appendLog } from '../src/csv.js';
+import { describeChanges, nextDelay } from '../src/watch.js';
 
 const HELP = `Usage: uptime-check [options] [url ...]
 
@@ -21,10 +22,13 @@ Options:
                           as: example.com | Example Domain
   -l, --log <path>        Append results to a CSV file
       --json              Print results as JSON instead of a table
+  -w, --watch <seconds>   Keep checking, starting a new round this often
+                          (at least 5). Stop with Ctrl+C.
+      --rounds <n>        With --watch, stop after this many rounds
   -h, --help              Show this help
 
 Exit code: 0 when everything is up (or slow), 1 when anything is down,
-2 for a usage problem.`;
+2 for a usage problem. In watch mode the code comes from the last round.`;
 
 function fail(message) {
   console.error(`Error: ${message}\n`);
@@ -50,6 +54,8 @@ try {
       expect: { type: 'string', short: 'e' },
       log: { type: 'string', short: 'l' },
       json: { type: 'boolean', default: false },
+      watch: { type: 'string', short: 'w' },
+      rounds: { type: 'string' },
       help: { type: 'boolean', short: 'h', default: false },
     },
   });
@@ -66,6 +72,14 @@ if (values.help) {
 const timeoutMs = positiveInt(values.timeout, '--timeout');
 const slowMs = positiveInt(values.slow, '--slow');
 const concurrency = positiveInt(values.concurrency, '--concurrency');
+
+const MIN_WATCH_SECONDS = 5;
+const watchSeconds = values.watch === undefined ? null : positiveInt(values.watch, '--watch');
+if (watchSeconds !== null && watchSeconds < MIN_WATCH_SECONDS) {
+  fail(`--watch must be at least ${MIN_WATCH_SECONDS} seconds (got "${values.watch}")`);
+}
+const rounds = values.rounds === undefined ? null : positiveInt(values.rounds, '--rounds');
+if (rounds !== null && watchSeconds === null) fail('--rounds only works together with --watch');
 
 if (values.expect !== undefined && values.expect.trim() === '') fail('--expect needs some text to look for');
 
@@ -84,23 +98,50 @@ const urls = inputs.map((line) => {
   const { url, expect } = splitEntry(line);
   return { url: normaliseUrl(url), expect: expect || values.expect || '' };
 });
-const checkedAt = new Date();
-const results = await checkAll(urls, { timeoutMs, slowMs, concurrency });
+async function runRound(previous) {
+  const checkedAt = new Date();
+  const results = await checkAll(urls, { timeoutMs, slowMs, concurrency });
 
-if (values.json) {
-  console.log(JSON.stringify({ checkedAt: checkedAt.toISOString(), results }, null, 2));
-} else {
-  const colour = Boolean(process.stdout.isTTY) && !process.env.NO_COLOR;
-  console.log(formatTable(results, { colour }));
-  console.log(`\n${summarise(results)} at ${checkedAt.toLocaleString()}`);
-}
-
-if (values.log) {
-  try {
-    appendLog(values.log, results, checkedAt.toISOString());
-  } catch (err) {
-    console.error(`Warning: could not write log file ${values.log} (${err.code || err.message})`);
+  if (values.json) {
+    const data = { checkedAt: checkedAt.toISOString(), results };
+    // In watch mode each round is one line of JSON, so the output can be read line by line.
+    console.log(watchSeconds === null ? JSON.stringify(data, null, 2) : JSON.stringify(data));
+  } else {
+    const colour = Boolean(process.stdout.isTTY) && !process.env.NO_COLOR;
+    if (watchSeconds !== null && previous) console.log('');
+    console.log(formatTable(results, { colour }));
+    console.log(`\n${summarise(results)} at ${checkedAt.toLocaleString()}`);
+    for (const line of describeChanges(previous, results)) console.log(`Changed: ${line}`);
   }
+
+  if (values.log) {
+    try {
+      appendLog(values.log, results, checkedAt.toISOString());
+    } catch (err) {
+      console.error(`Warning: could not write log file ${values.log} (${err.code || err.message})`);
+    }
+  }
+  return results;
 }
 
-process.exitCode = results.some((r) => r.state === 'DOWN') ? 1 : 0;
+const exitCodeFor = (results) => (results.some((r) => r.state === 'DOWN') ? 1 : 0);
+
+if (watchSeconds === null) {
+  process.exitCode = exitCodeFor(await runRound(null));
+} else {
+  let last = null;
+  let done = 0;
+  process.on('SIGINT', () => {
+    if (!values.json) console.log(`\nStopped after ${done} round${done === 1 ? '' : 's'}.`);
+    process.exit(last ? exitCodeFor(last) : 0);
+  });
+  if (!values.json) console.log(`Checking every ${watchSeconds} seconds. Press Ctrl+C to stop.\n`);
+  while (rounds === null || done < rounds) {
+    const startedAt = Date.now();
+    last = await runRound(last);
+    done += 1;
+    if (rounds !== null && done >= rounds) break;
+    await new Promise((resolve) => setTimeout(resolve, nextDelay(watchSeconds * 1000, startedAt, Date.now())));
+  }
+  process.exitCode = exitCodeFor(last);
+}

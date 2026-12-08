@@ -65,6 +65,29 @@ How the text check works:
 - The text is matched against the raw HTML the server sends, so text that a page only adds later with JavaScript will not be found.
 - With `--json`, results that had a text check include an `expected` field with the text that was looked for.
 
+## Watching over time
+
+To keep checking instead of running once, give `--watch` a number of seconds. A new round starts that often (the shortest allowed is 5 seconds). Press Ctrl+C to stop.
+
+```bash
+node bin/uptime-check.js --file urls.txt --watch 60 --log uptime-log.csv
+```
+
+Each round prints a fresh table with the time it ran. From the second round on, any address whose status changed gets a line under the table, for example:
+
+```
+Changed: https://intranet.example.com changed from UP to DOWN (Timed out after 5000 ms)
+```
+
+How watch mode works:
+
+- Rounds never overlap. If a round takes longer than the interval, the next one starts as soon as it finishes.
+- `--rounds <n>` stops after that many rounds, which is handy in a script.
+- With `--log`, every round adds its rows to the same CSV file, and the header is written once.
+- With `--json`, each round is printed as one line of JSON, so another program can read the output line by line.
+- The exit code comes from the last finished round: 1 if anything was down in it, otherwise 0. That is also the code you get after Ctrl+C.
+- It keeps running only while the terminal is open. For checks that carry on after you close it, run it once at a time from cron, launchd or Windows Task Scheduler instead.
+
 ## Example output
 
 ```
@@ -99,6 +122,8 @@ DOWN    -     5004 ms  https://down.example.invalid    Timed out after 5000 ms
 | `-e, --expect <text>` | Mark an address DOWN unless the page contains this text. | off |
 | `-l, --log <path>` | Append results to a CSV file (header is written once). | off |
 | `--json` | Print JSON instead of the table. | off |
+| `-w, --watch <seconds>` | Keep checking, starting a new round this often (5 or more). | off |
+| `--rounds <n>` | With `--watch`, stop after this many rounds. | until Ctrl+C |
 | `-h, --help` | Show help. | |
 
 Colours are used in the STATUS column when printing to a terminal. Set `NO_COLOR=1` to turn them off.
@@ -117,7 +142,7 @@ Each run adds one row per address with the time, address, status, HTTP code, res
 npm test
 ```
 
-The tests use Node's built-in test runner and start a small local web server, so they do not need an internet connection. They cover normal, error, redirect, sign-in, slow and timed-out responses, a closed port, bad addresses, the text check (found, missing, case, text split across two pieces of a response, the 2 MB limit and a page that stops sending), table alignment with long addresses, CSV escaping and the CLI exit codes.
+The tests use Node's built-in test runner and start a small local web server, so they do not need an internet connection. They cover normal, error, redirect, sign-in, slow and timed-out responses, a closed port, bad addresses, the text check (found, missing, case, text split across two pieces of a response, the 2 MB limit and a page that stops sending), watch mode (rounds, change lines, interval, JSON per round, Ctrl+C), table alignment with long addresses, CSV escaping and the CLI exit codes.
 
 ## Project layout
 
@@ -127,13 +152,14 @@ src/check.js          the check itself and how results are classified
 src/table.js          table and summary formatting
 src/csv.js            CSV log writing
 src/urls.js           reading address lists and per-line expected text
+src/watch.js          watch mode helpers (status changes, wait between rounds)
 test/                 tests
 ```
 
 ## Limits
 
 - It can check that a page contains some text, but it does not log in or run the page's JavaScript.
-- It runs once and exits. To check on a schedule, run it from cron, launchd or Windows Task Scheduler.
+- Watch mode does not send alerts. It prints changes to the terminal and, with `--log`, to the CSV file.
 
 ## Licence
 

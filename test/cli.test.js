@@ -1,6 +1,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -93,4 +93,52 @@ test('rejects an empty --expect', async () => {
   const { code, stderr } = await run(['--expect', ' ', 'example.com']);
   assert.equal(code, 2);
   assert.match(stderr, /--expect needs some text/);
+});
+
+test('--watch with --rounds runs a set number of rounds and reports changes', async () => {
+  const log = join(dir, 'watch-log.csv');
+  const started = Date.now();
+  const { code, stdout } = await run(['--watch', '5', '--rounds', '2', '--log', log, `${server.base}/flip`]);
+  const elapsed = Date.now() - started;
+  assert.equal(code, 1, 'exit code comes from the last round, which is down');
+  assert.match(stdout, /Checking every 5 seconds/);
+  assert.equal(stdout.match(/STATUS\s+CODE/g).length, 2, 'one table per round');
+  assert.match(stdout, /Changed: .*\/flip changed from UP to DOWN \(Service Unavailable\)/);
+  assert.ok(elapsed >= 4500, `second round waits for the interval (took ${elapsed} ms)`);
+  const lines = readFileSync(log, 'utf8').trim().split('\n');
+  assert.equal(lines.length, 3, 'header once, then one row per round');
+});
+
+test('--watch with --json prints one line of JSON per round', async () => {
+  const { code, stdout } = await run(['--watch', '5', '--rounds', '1', '--json', `${server.base}/ok`]);
+  assert.equal(code, 0);
+  const lines = stdout.trim().split('\n');
+  assert.equal(lines.length, 1);
+  assert.equal(JSON.parse(lines[0]).results[0].state, 'UP');
+});
+
+test('rejects a watch interval below 5 seconds and --rounds without --watch', async () => {
+  const short = await run(['--watch', '2', 'example.com']);
+  assert.equal(short.code, 2);
+  assert.match(short.stderr, /--watch must be at least 5 seconds/);
+  const zero = await run(['--watch', '0', 'example.com']);
+  assert.equal(zero.code, 2);
+  const alone = await run(['--rounds', '3', 'example.com']);
+  assert.equal(alone.code, 2);
+  assert.match(alone.stderr, /--rounds only works together with --watch/);
+});
+
+test('Ctrl+C stops watch mode with the last round\'s exit code', async () => {
+  const child = spawn(process.execPath, [cli, '--watch', '60', `${server.base}/error`], {
+    cwd: dir,
+    env: { ...process.env, NO_COLOR: '1' },
+  });
+  let stdout = '';
+  child.stdout.on('data', (d) => {
+    stdout += d;
+    if (stdout.includes('checked) at')) child.kill('SIGINT');
+  });
+  const code = await new Promise((resolve) => child.on('exit', resolve));
+  assert.equal(code, 1);
+  assert.match(stdout, /Stopped after 1 round\./);
 });

@@ -2,6 +2,7 @@ import http from 'node:http';
 
 // Starts a small local server with a few routes to check against.
 export async function startServer() {
+  let flips = 0;
   const server = http.createServer((req, res) => {
     switch (req.url) {
       case '/ok':
@@ -45,6 +46,12 @@ export async function startServer() {
         // Headers and the start of the page are sent, then nothing more.
         res.writeHead(200, { 'content-type': 'text/html' });
         res.write('<h1>Loading');
+        break;
+      case '/flip':
+        // Up on the first request, down on the second, and so on.
+        flips += 1;
+        res.statusCode = flips % 2 === 1 ? 200 : 503;
+        res.end();
         break;
       case '/slowish':
         setTimeout(() => res.end('a bit late'), 150);
