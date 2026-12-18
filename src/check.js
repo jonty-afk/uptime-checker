@@ -1,3 +1,5 @@
+import { certNote, daysUntil, readCertExpiry } from './cert.js';
+
 const CERT_CODES = new Set([
   'CERT_HAS_EXPIRED',
   'CERT_NOT_YET_VALID',
@@ -45,7 +47,6 @@ export function classify(statusCode, ms, slowMs) {
   return { state: ms > slowMs ? 'SLOW' : 'UP', note: '' };
 }
 
-// Checks one address. Never throws: problems come back as a DOWN result.
 // Largest amount of a page that is read when looking for expected text.
 export const MAX_BODY_BYTES = 2 * 1024 * 1024;
 
@@ -80,6 +81,7 @@ export async function bodyContains(body, expected, maxBytes = MAX_BODY_BYTES) {
   }
 }
 
+// Checks one address. Never throws: problems come back as a DOWN result.
 export async function checkUrl(url, options = {}) {
   const { timeoutMs = 5000, slowMs = 2000, fetchImpl = globalThis.fetch } = options;
   const expectText = options.expectText ? String(options.expectText) : '';
@@ -160,6 +162,24 @@ export async function checkUrl(url, options = {}) {
   }
 }
 
+// Checks an address and, when certWarnDays is set, also reads the certificate
+// of an https address. The warning goes in the note; the state is not changed.
+// The certificate is that of the address as given, not of a redirect target.
+async function checkWithCert(url, options) {
+  const { certWarnDays, timeoutMs = 5000, certImpl = readCertExpiry } = options;
+  if (certWarnDays == null || !/^https:/i.test(url)) return checkUrl(url, options);
+  const [result, validTo] = await Promise.all([
+    checkUrl(url, options),
+    // An address that cannot be parsed is already reported by checkUrl.
+    Promise.resolve()
+      .then(() => certImpl(url, timeoutMs))
+      .catch(() => null),
+  ]);
+  if (!validTo) return { ...result, certDaysLeft: null };
+  const note = [result.note, certNote(validTo, certWarnDays)].filter(Boolean).join('; ');
+  return { ...result, note, certDaysLeft: daysUntil(validTo) };
+}
+
 // Checks many addresses, a few at a time, and keeps the original order.
 // Each item is either an address or { url, expect } to also look for text.
 export async function checkAll(urls, options = {}) {
@@ -171,10 +191,10 @@ export async function checkAll(urls, options = {}) {
       const i = next++;
       const item = urls[i];
       if (typeof item === 'string') {
-        results[i] = await checkUrl(item, options);
+        results[i] = await checkWithCert(item, options);
       } else {
         const expectText = item.expect || options.expectText;
-        const result = await checkUrl(item.url, { ...options, expectText });
+        const result = await checkWithCert(item.url, { ...options, expectText });
         results[i] = expectText ? { ...result, expected: expectText } : result;
       }
     }

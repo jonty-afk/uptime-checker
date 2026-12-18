@@ -95,6 +95,12 @@ test('rejects an empty --expect', async () => {
   assert.match(stderr, /--expect needs some text/);
 });
 
+test('rejects a bad --cert-days value', async () => {
+  const { code, stderr } = await run(['--cert-days', 'soon', 'example.com']);
+  assert.equal(code, 2);
+  assert.match(stderr, /--cert-days must be a whole number/);
+});
+
 test('--watch with --rounds runs a set number of rounds and reports changes', async () => {
   const log = join(dir, 'watch-log.csv');
   const started = Date.now();

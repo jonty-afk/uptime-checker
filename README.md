@@ -65,6 +65,33 @@ How the text check works:
 - The text is matched against the raw HTML the server sends, so text that a page only adds later with JavaScript will not be found.
 - With `--json`, results that had a text check include an `expected` field with the text that was looked for.
 
+## Certificate expiry
+
+An expired certificate takes a site down for everyone, and it is easy to see coming. Give `--cert-days` a number of days, and any https address whose certificate ends within that many days gets a note with the days left and the date.
+
+```bash
+node bin/uptime-check.js --cert-days 90 https://example.com https://github.com http://example.com
+```
+
+Output from a run on 18 December 2026:
+
+```
+STATUS  CODE  TIME    URL                  NOTE
+------  ----  ------  -------------------  -------------------------------------------
+UP      200   105 ms  https://example.com  Certificate expires in 66 days (2027-02-22)
+UP      200   138 ms  https://github.com   Certificate expires in 40 days (2027-01-27)
+UP      200   59 ms   http://example.com
+```
+
+How the certificate check works:
+
+- It is a warning only. The status and the exit code stay the same. A certificate that has already expired still makes the address DOWN, as it does without this option.
+- It reads the certificate over a second connection to the address as you gave it. If that address redirects to another host, the other host's certificate is not checked.
+- If the certificate cannot be read, no note is added.
+- `http` addresses are skipped.
+- With `--json`, https results include `certDaysLeft`, whether or not they are inside the warning window. It is `null` if the certificate could not be read.
+- With `--log`, the warning is saved in the note column. The CSV columns are unchanged.
+
 ## Watching over time
 
 To keep checking instead of running once, give `--watch` a number of seconds. A new round starts that often (the shortest allowed is 5 seconds). Press Ctrl+C to stop.
@@ -120,6 +147,7 @@ DOWN    -     5004 ms  https://down.example.invalid    Timed out after 5000 ms
 | `-s, --slow <ms>` | Mark a site SLOW when it takes longer than this. | 2000 |
 | `-c, --concurrency <n>` | How many addresses to check at once. | 5 |
 | `-e, --expect <text>` | Mark an address DOWN unless the page contains this text. | off |
+| `--cert-days <n>` | Add a note when an https certificate expires within this many days. | off |
 | `-l, --log <path>` | Append results to a CSV file (header is written once). | off |
 | `--json` | Print JSON instead of the table. | off |
 | `-w, --watch <seconds>` | Keep checking, starting a new round this often (5 or more). | off |
@@ -142,13 +170,14 @@ Each run adds one row per address with the time, address, status, HTTP code, res
 npm test
 ```
 
-The tests use Node's built-in test runner and start a small local web server, so they do not need an internet connection. They cover normal, error, redirect, sign-in, slow and timed-out responses, a closed port, bad addresses, the text check (found, missing, case, text split across two pieces of a response, the 2 MB limit and a page that stops sending), watch mode (rounds, change lines, interval, JSON per round, Ctrl+C), table alignment with long addresses, CSV escaping and the CLI exit codes.
+The tests use Node's built-in test runner and start a small local web server, so they do not need an internet connection. They cover normal, error, redirect, sign-in, slow and timed-out responses, a closed port, bad addresses, the text check (found, missing, case, text split across two pieces of a response, the 2 MB limit and a page that stops sending), watch mode (rounds, change lines, interval, JSON per round, Ctrl+C), certificate expiry (day counting, notes, and reading a certificate from a local server, which is skipped if `openssl` is not installed), table alignment with long addresses, CSV escaping and the CLI exit codes.
 
 ## Project layout
 
 ```
 bin/uptime-check.js   command-line entry point and options
 src/check.js          the check itself and how results are classified
+src/cert.js           certificate expiry date and warning note
 src/table.js          table and summary formatting
 src/csv.js            CSV log writing
 src/urls.js           reading address lists and per-line expected text

@@ -20,6 +20,8 @@ Options:
   -e, --expect <text>     Mark as DOWN unless the page contains this text
                           (case ignored). In a list file, add it per line
                           as: example.com | Example Domain
+      --cert-days <n>     Add a note when an https certificate expires
+                          within this many days
   -l, --log <path>        Append results to a CSV file
       --json              Print results as JSON instead of a table
   -w, --watch <seconds>   Keep checking, starting a new round this often
@@ -52,6 +54,7 @@ try {
       slow: { type: 'string', short: 's', default: '2000' },
       concurrency: { type: 'string', short: 'c', default: '5' },
       expect: { type: 'string', short: 'e' },
+      'cert-days': { type: 'string' },
       log: { type: 'string', short: 'l' },
       json: { type: 'boolean', default: false },
       watch: { type: 'string', short: 'w' },
@@ -72,6 +75,8 @@ if (values.help) {
 const timeoutMs = positiveInt(values.timeout, '--timeout');
 const slowMs = positiveInt(values.slow, '--slow');
 const concurrency = positiveInt(values.concurrency, '--concurrency');
+
+const certWarnDays = values['cert-days'] === undefined ? null : positiveInt(values['cert-days'], '--cert-days');
 
 const MIN_WATCH_SECONDS = 5;
 const watchSeconds = values.watch === undefined ? null : positiveInt(values.watch, '--watch');
@@ -100,7 +105,7 @@ const urls = inputs.map((line) => {
 });
 async function runRound(previous) {
   const checkedAt = new Date();
-  const results = await checkAll(urls, { timeoutMs, slowMs, concurrency });
+  const results = await checkAll(urls, { timeoutMs, slowMs, concurrency, certWarnDays });
 
   if (values.json) {
     const data = { checkedAt: checkedAt.toISOString(), results };
